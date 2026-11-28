@@ -1,0 +1,276 @@
+<!doctype html>
+<!--
+  HyperFrames 合成模板 · 复制后替换全部 {{...}} 占位符再使用
+  替换清单：
+    {{W}} {{H}} {{DURATION}}     画幅与总时长（所有 data-duration 同步）
+    {{PANEL_TOP}}                数据面板 top，默认 830（须快照确认避开人物面部）
+    {{CTA_TOP}}                  CTA 卡片 top，默认 470
+    {{RAIL_START}} {{RAIL_DURATION}} {{RAIL_LABEL}} {{RAIL_MARK}}
+    {{CAP_BLOCKS}}               字幕 DOM 块（见下方注释示例）
+    {{PANEL_BLOCKS}}             数据面板 DOM 块（见下方注释示例）
+    {{CTA_START}} {{CTA_DURATION}} {{CTA_TRACK}} {{CTA_TITLE}} {{CTA_SUB}}
+    {{GHOST_TEXT}}               背景装饰大字（如 8），纯装饰
+    {{CAP_GROUPS}}               JS 数组 [{s,e}, ...]，与 CAP_BLOCKS 的 data-start/duration 一致
+    {{PANEL_GROUPS}}             JS 数组 [{id,s,e,kids}, ...]，与 PANEL_BLOCKS 一致
+   轨道号分配：字幕固定 6；面板从 7 递增；CTA_TRACK = 最后一个面板轨道 + 1
+  自检：grep -n '{{' index.html 应无输出；随后 lint / validate / snapshot / render
+  契约与坑位见 references/03-hyperframes-layer.md
+-->
+<html lang="zh-CN" data-resolution="portrait">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width={{W}}, height={{H}}" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <style>
+      /* 中文字体必须显式声明，否则 lint 报错 */
+      @font-face { font-family: "PingFang SC"; src: local("PingFang SC"); }
+      @font-face { font-family: "Heiti SC";    src: local("Heiti SC"); }
+      @font-face { font-family: "STHeiti";     src: local("STHeiti"); }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { margin: 0; width: {{W}}px; height: {{H}}px; overflow: hidden; background: #060a10; }
+      body { font-family: "PingFang SC", "Heiti SC", "STHeiti", sans-serif; }
+      .mono { font-family: "JetBrains Mono", "SF Mono", monospace; font-variant-numeric: tabular-nums; }
+
+      /* ---------- Background treatment ---------- */
+      #bg-wash {
+        position: absolute; inset: 0;
+        background: radial-gradient(ellipse 60% 32% at 50% 74%, rgba(28, 52, 78, .55) 0%, rgba(9, 16, 26, .18) 70%, transparent 100%);
+      }
+      /* data-layout-ignore：装饰大字不参与对比度检查 */
+      #ghost {
+        position: absolute; right: -60px; top: 420px;
+        font-size: 620px; font-weight: 800; line-height: 1;
+        color: rgba(212, 175, 55, .07); letter-spacing: -40px;
+        pointer-events: none;
+      }
+      #vignette {
+        position: absolute; inset: 0;
+        background: linear-gradient(to bottom, rgba(4, 8, 14, .42) 0%, transparent 22%, transparent 60%, rgba(4, 8, 14, .58) 100%);
+        pointer-events: none;
+      }
+
+      /* ---------- Top rail（文字已提亮，满足 WCAG） ---------- */
+      #top-rail {
+        position: absolute; left: 64px; right: 64px; top: 58px; height: 46px;
+        display: flex; align-items: center; justify-content: space-between;
+      }
+      #rail-label { font-size: 24px; letter-spacing: 5px; color: #f1f5f9; font-weight: 600; }
+      #rail-mark { font-size: 22px; letter-spacing: 3px; color: #ffe6a8; }
+      #rail-line { position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: linear-gradient(90deg, #d4af37, rgba(212,175,55,.08)); }
+
+      /* ---------- Captions ---------- */
+      .cap {
+        position: absolute; left: 60px; right: 60px; bottom: 96px;
+        display: flex; justify-content: center;
+        opacity: 0; visibility: hidden;
+      }
+      .cap-inner {
+        max-width: 960px; padding: 22px 34px;
+        background: rgba(6, 11, 18, .84);
+        border: 1px solid rgba(200, 212, 226, .16);
+        border-radius: 12px;
+        text-align: center;
+      }
+      .cap-text { font-size: 62px; line-height: 1.28; font-weight: 700; color: #f3f0e8; letter-spacing: 1px; }
+      .cap-text .hl { color: #e8bf5a; }
+      .cap-text .num { color: #d4af37; font-family: "JetBrains Mono", monospace; font-size: 68px; }
+
+      /* ---------- Data panels ---------- */
+      .panel {
+        position: absolute; left: 64px; right: 64px; top: {{PANEL_TOP}}px;
+        min-height: 340px; padding: 24px 32px;
+        background: rgba(8, 15, 24, .90);
+        border: 1px solid rgba(212, 175, 55, .34);
+        border-radius: 18px;
+        box-shadow: 0 24px 70px rgba(0, 0, 0, .48);
+        opacity: 0; visibility: hidden;
+      }
+      .panel-head { display: flex; align-items: center; gap: 16px; margin-bottom: 26px; }
+      .panel-index { font-size: 22px; color: #d4af37; letter-spacing: 2px; }
+      .panel-title { font-size: 38px; font-weight: 700; color: #f3f0e8; letter-spacing: 1px; }
+      .panel-rule { flex: 1; height: 1px; background: rgba(212, 175, 55, .25); }
+
+      /* 1 -> N 形态图：2 列 nowrap，避免文字挤行 */
+      .flow { display: flex; align-items: center; justify-content: center; gap: 20px; }
+      .flow-src {
+        width: 176px; padding: 20px 0; text-align: center;
+        background: rgba(120, 160, 200, .10);
+        border: 2px solid rgba(160, 190, 220, .55); border-radius: 14px;
+      }
+      .flow-src .big { font-size: 100px; font-weight: 800; color: #dce7f2; line-height: 1; }
+      .flow-src .lbl { margin-top: 10px; font-size: 22px; color: #b6c6d8; letter-spacing: 2px; }
+      .flow-arrow { font-size: 68px; color: #d4af37; line-height: 1; }
+      .flow-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; width: 450px; }
+      .mini-card {
+        height: 56px; display: flex; align-items: center; justify-content: center;
+        background: rgba(212, 175, 55, .10);
+        border: 1px solid rgba(212, 175, 55, .42); border-radius: 10px;
+        font-size: 22px; font-weight: 700; color: #f0d78c;
+        white-space: nowrap;
+        opacity: 0;
+      }
+
+      /* 流程列表 */
+      .wb-list { display: flex; flex-direction: column; gap: 16px; }
+      .wb-row {
+        display: flex; align-items: center; gap: 20px;
+        padding: 16px 20px; border-radius: 10px;
+        background: rgba(120, 160, 200, .08);
+        border: 1px solid rgba(160, 190, 220, .24);
+        opacity: 0;
+      }
+      .wb-no { width: 52px; font-size: 30px; font-weight: 700; color: #d4af37; }
+      .wb-name { flex: 1; font-size: 34px; color: #eef2f7; font-weight: 600; }
+      .wb-tag { font-size: 22px; color: #9fb3c9; letter-spacing: 1px; }
+
+      /* 四卡 */
+      .style-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
+      .style-card {
+        padding: 20px 22px; min-height: 128px;
+        background: linear-gradient(145deg, rgba(28, 48, 70, .70), rgba(10, 18, 28, .80));
+        border: 1px solid rgba(160, 190, 220, .34); border-radius: 14px;
+        opacity: 0;
+      }
+      .style-card .sc-no { font-size: 22px; color: #d4af37; letter-spacing: 2px; }
+      .style-card .sc-title { margin-top: 12px; font-size: 34px; color: #f2f5f8; font-weight: 700; }
+      .style-card .sc-desc { margin-top: 8px; font-size: 22px; color: #a9bdd1; }
+
+      /* 指标条 */
+      .metrics { display: flex; gap: 18px; }
+      .metric {
+        flex: 1; padding: 26px 20px; text-align: center;
+        background: rgba(212, 175, 55, .07);
+        border: 1px solid rgba(212, 175, 55, .30); border-radius: 12px;
+        opacity: 0;
+      }
+      .metric .m-val { font-size: 72px; font-weight: 800; color: #e8bf5a; line-height: 1; }
+      .metric .m-lbl { margin-top: 10px; font-size: 21px; color: #a9bdd1; letter-spacing: 1px; }
+
+      /* CTA */
+      #cta {
+        position: absolute; left: 64px; right: 64px; top: {{CTA_TOP}}px;
+        padding: 44px 40px; text-align: center;
+        background: rgba(8, 15, 24, .92);
+        border: 2px solid rgba(212, 175, 55, .48); border-radius: 20px;
+        opacity: 0; visibility: hidden;
+      }
+      #cta .cta-title { font-size: 66px; font-weight: 800; color: #f4f1e8; }
+      #cta .cta-sub { margin-top: 18px; font-size: 30px; color: #d4af37; letter-spacing: 3px; }
+      #cta .cta-line { margin: 28px auto 0; width: 240px; height: 1px; background: linear-gradient(90deg, transparent, #d4af37, transparent); }
+    </style>
+  </head>
+  <body>
+    <div id="root"
+      data-composition-id="main"
+      data-start="0" data-duration="{{DURATION}}"
+      data-width="{{W}}" data-height="{{H}}">
+
+      <!-- media：视频必须静音，音频独立元素 -->
+      <video id="a-roll" class="clip"
+        src="a-roll-silent.mp4" muted playsinline
+        data-start="0" data-duration="{{DURATION}}" data-track-index="0"
+        style="position:absolute; inset:0; width:100%; height:100%; object-fit:cover"></video>
+      <audio id="voice" class="clip"
+        src="voice.m4a"
+        data-start="0" data-duration="{{DURATION}}" data-track-index="1" data-volume="1"></audio>
+
+      <!-- background decoratives -->
+      <div id="bg-wash" class="clip" data-start="0" data-duration="{{DURATION}}" data-track-index="2"></div>
+      <div id="ghost" class="clip mono" data-layout-ignore data-start="0" data-duration="{{DURATION}}" data-track-index="3">{{GHOST_TEXT}}</div>
+      <div id="vignette" class="clip" data-start="0" data-duration="{{DURATION}}" data-track-index="4"></div>
+
+      <!-- top rail -->
+      <div id="top-rail" class="clip" data-start="{{RAIL_START}}" data-duration="{{RAIL_DURATION}}" data-track-index="5">
+        <div id="rail-label">{{RAIL_LABEL}}</div>
+        <div id="rail-mark" class="mono">{{RAIL_MARK}}</div>
+        <div id="rail-line"></div>
+      </div>
+
+      <!-- captions
+       示例一条（cap 编号从 0 递增，track-index 固定 6）：
+       <div id="cap-0" class="cap clip" data-start="5.0" data-duration="1.5" data-track-index="6">
+         <div class="cap-inner"><div class="cap-text">最近有很多朋友在问</div></div>
+       </div>
+       关键词用 <span class="hl">…</span>，数字用 <span class="num">8</span>
+      -->
+      {{CAP_BLOCKS}}
+
+      <!-- data panels
+       示例一条（track-index 从 7 递增，避免与字幕同轨）：
+       <div id="panel-a" class="panel clip" data-start="6.5" data-duration="2.8" data-track-index="7">
+         <div class="panel-head">
+           <div class="panel-index mono">01 / CORE</div>
+           <div class="panel-title">一稿 · 八剪</div>
+           <div class="panel-rule"></div>
+         </div>
+         <div class="flow"> … .flow-src / .flow-arrow / .flow-grid > .mini-card … </div>
+       </div>
+       可选结构：.wb-list > .wb-row（流程）、.style-grid > .style-card（四卡）、.metrics > .metric（指标）
+       数字与名称必须来自原片或用户给定材料，不得编造。
+      -->
+      {{PANEL_BLOCKS}}
+
+      <!-- CTA -->
+      <div id="cta" class="clip" data-start="{{CTA_START}}" data-duration="{{CTA_DURATION}}" data-track-index="{{CTA_TRACK}}">
+        <div class="cta-title">{{CTA_TITLE}}</div>
+        <div class="cta-sub">{{CTA_SUB}}</div>
+        <div class="cta-line"></div>
+      </div>
+    </div>
+
+    <script>
+      var tl = gsap.timeline({ paused: true });
+      var D = {{DURATION}};
+      var RAIL = {{RAIL_START}};
+      var CTA = {{CTA_START}};
+      var CAPS = {{CAP_GROUPS}};
+      var PANELS = {{PANEL_GROUPS}};
+
+      // ambient decoratives（有限时长、可 seek）
+      tl.fromTo("#ghost", { y: 30, rotation: -4 }, { y: -30, rotation: 4, duration: D, ease: "none" }, 0);
+      tl.fromTo("#bg-wash", { opacity: .7 }, { opacity: 1, duration: 6, ease: "sine.inOut", yoyo: true, repeat: 2 }, 0);
+      tl.fromTo("#rail-line", { scaleX: 0, transformOrigin: "left center" }, { scaleX: 1, duration: 1.1, ease: "power2.out" }, RAIL + .1);
+      tl.fromTo("#top-rail", { opacity: 0, y: -24 }, { opacity: 1, y: 0, duration: .5, ease: "power3.out" }, RAIL + .05);
+
+      // 字幕：错峰进入 + 结束时刻硬隐藏，防跨段残留
+      CAPS.forEach(function (c, i) {
+        var el = "#cap-" + i;
+        var inn = el + " .cap-inner";
+        tl.fromTo(el, { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: .32, ease: "power3.out" }, c.s + .06);
+        tl.fromTo(inn, { scale: .96 }, { scale: 1, duration: .38, ease: "back.out(1.6)" }, c.s + .06);
+        tl.set(el, { opacity: 0, visibility: "hidden" }, c.e);
+      });
+
+      // 数据面板：右侧滑入 + 子元素级联 + 结束时刻硬隐藏
+      PANELS.forEach(function (p) {
+        tl.fromTo(p.id, { opacity: 0, x: 56 }, { opacity: 1, x: 0, duration: .44, ease: "expo.out" }, p.s + .04);
+        tl.fromTo(p.id + " .panel-head", { opacity: 0, y: -18 }, { opacity: 1, y: 0, duration: .34, ease: "power2.out" }, p.s + .12);
+        gsap.utils.toArray(p.kids).forEach(function (k, j) {
+          tl.fromTo(k, { opacity: 0, y: 22, scale: .94 },
+            { opacity: 1, y: 0, scale: 1, duration: .34, ease: "back.out(1.4)" },
+            p.s + .22 + j * .085);
+        });
+        tl.set(p.id, { opacity: 0, visibility: "hidden" }, p.e);
+      });
+
+      // CTA
+      tl.fromTo("#cta", { opacity: 0, scale: .90 }, { opacity: 1, scale: 1, duration: .42, ease: "back.out(1.7)" }, CTA + .04);
+      tl.fromTo("#cta .cta-sub", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: .36, ease: "power2.out" }, CTA + .18);
+      tl.fromTo("#cta .cta-line", { scaleX: 0, transformOrigin: "center center" }, { scaleX: 1, duration: .5, ease: "power2.inOut" }, CTA + .30);
+
+      // 注册前自校验：每组字幕在结束时刻必须已隐藏
+      CAPS.forEach(function (c, i) {
+        var el = document.getElementById("cap-" + i);
+        if (!el) return;
+        tl.seek(c.e + .01);
+        var cs = window.getComputedStyle(el);
+        if (cs.opacity !== "0" && cs.visibility !== "hidden") {
+          console.warn("[caption-lint] group " + i + " still visible at " + (c.e + .01).toFixed(2) + "s");
+        }
+      });
+      tl.seek(0);
+
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>
