@@ -1,0 +1,5 @@
+{
+  "title": "{{TITLE}}",
+  "subtitle": "{{SUBTITLE}}",
+  "accentColor": "{{ACCENT_HEX}}"
+}
