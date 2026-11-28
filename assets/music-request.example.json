@@ -1,0 +1,7 @@
+{
+  "duration_s": {{INTRO_SEC}},
+  "language": "zh-CN",
+  "template_category": "{{CATEGORY}}",
+  "template_style": "{{STYLE}}",
+  "text": "{{BRIEF}}"
+}
